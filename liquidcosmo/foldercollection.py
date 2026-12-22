@@ -65,8 +65,8 @@ class foldercollection:
     return [f.constraint(parnames=parnames) for f in self.folderlist]
   def texconstraints(self,**kwargs):
     return self.texconstraint(**kwargs)
-  def texconstraint(self,parnames=None,withname=True):
-    return [f.texconstraint(parnames=parnames,withname=withname) for f in self.folderlist]
+  def texconstraint(self,parnames=None,withname=True,withdollar=False):
+    return [f.texconstraint(parnames=parnames,withname=withname,withdollar=withdollar) for f in self.folderlist]
   @property
   def names(self):
     return [f.names for f in self.folderlist]
@@ -132,7 +132,7 @@ class foldercollection:
         f.set_range(parname, lower=lower, upper=upper,destructive=destructive)
     if not flag:
       raise ValueError("Parameter '{}' not found in any of the folders contained in this collection.".format(parname))
-  def set_texname(self,parname,texname):
+  def set_texname(self,parname,texname, ignore=False):
     flag = False
     for f in self.folderlist:
       try:
@@ -140,7 +140,7 @@ class foldercollection:
         flag = True
       except:
         pass
-    if not flag:
+    if not flag and not ignore:
       raise ValueError("Parameter '{}' not found in any of the folders contained in this collection.".format(parname))
   def subrange(self, parname=None, value=None):
     for f in self.folderlist:
