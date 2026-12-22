@@ -2,7 +2,7 @@ import numpy as np
 from .folder import folder
 from .settings import get_plot_settings
 from itertools import cycle
-from .util import RaggedArray
+from utils.array import RaggedArray
 
 class foldercollection:
 

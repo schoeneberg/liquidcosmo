@@ -48,7 +48,7 @@ def _update_lengths(mask, lens):
       return lens
 
 def tex_convert(constr,withdollar,mean,texname=None,name=None,equalize=2.5):
-  from .util import round_reasonable
+  from utils.text import round_reasonable
   string = ""
   if constr[1]=="unconstrained":
     string= (texname+" " if texname is not None else "") +"unconstrained"
@@ -248,171 +248,6 @@ class folder:
     a._empty_log()
     return a
 
-  # -- Load a given chain (for a given full filename)
-  def __ldchain__(filename,verbose=False,precision_mode=False,checkbroken=False,keep_non_markovian=True, fix=False):
-    # This should all be effectively equivalent to (but vastly faster and more memory efficient than)
-    #arr = np.genfromtxt(filename).T
-    if verbose:
-      print("liquidcosmo :: Loading chain {}".format(filename))
-
-    # Fast reading of the file to get line count
-    def fastread(f):
-      f.seek(0)
-      # Helper function to put a large file into blocks of decent size
-      def blocks(f, size=65536): #2^16
-        while True:
-          b = f.read(size)
-          if not b: break
-          yield b
-      # use the sum over a generator in order to avoid loading all at once
-      return sum(bl.count('\n') for bl in blocks(f))
-
-    # Reading of first line of elements to get number of elems per line
-    def get_num_items(f):
-      f.seek(0)
-      for line in f:
-        if line.startswith("#"):
-          continue
-        else:
-          return len(line.split())
-
-    # Putting the actual contents of the file into an array called 'arr' (HAS TO EXIST!!)
-    def load_file(f, storage_type, arr, ncols):
-        f.seek(0)
-        dtype = np.dtype(storage_type)
-        i = 0
-        nm = 0
-        max_rows = len(arr)
-        buf = []
-        append = buf.append
-        fromstring = np.fromstring
-
-        def flush():
-            nonlocal i
-            if not buf or i >= max_rows:
-                buf.clear()
-                return
-            text = "".join(buf)
-            buf.clear()
-            vals = fromstring(text, sep=" ", dtype=dtype)
-            nrows = min(vals.size // ncols, max_rows - i)
-            if nrows > 0:
-                end = i + nrows
-                arr[i:end] = vals[: nrows * ncols].reshape(nrows, ncols)
-                i = end
-
-        for line in f:
-            if line[0:1] == "#":
-                flush()
-                if "update proposal" in line:
-                    nm = i
-                continue
-            if i + len(buf) < max_rows:
-                append(line)
-                if len(buf) >= 8192:
-                    flush()
-
-        flush()
-        return i, nm
-    def load_file_nonumpy(f, storage_type, arr, ncols=None):
-        f.seek(0)
-        i = 0
-        nm = 0
-        max_rows = len(arr)
-        startswith = str.startswith
-        split = str.split
-        cast = storage_type
-
-        for line in f:
-            if startswith(line, "#"):
-                if "update proposal" in line:
-                    nm = i
-                continue
-            if i >= max_rows:
-                break
-            arr[i] = [cast(x) for x in split(line)]
-            i += 1
-
-        return i, nm
-
-    # Putting the actual contents of the file into an array called 'arr' (HAS TO EXIST!!)
-    def load_file_fixing(f, storage_type, numitems, arr, verbose=False):
-        f.seek(0)
-        i = 0
-        nm = 0
-        max_rows = len(arr)
-        startswith = str.startswith
-        split = str.split
-        cast = storage_type
-        n_cols = numitems
-
-        for line in f:
-            if startswith(line, "#"):
-                if "update proposal" in line:
-                    nm = i
-                continue
-
-            items = split(line)
-            if len(items) != n_cols:
-                if verbose:
-                    print(f"liquidcosmo :: Ignoring broken line in file : {line}")
-                continue
-
-            try:
-                row = [cast(x) for x in items]
-            except ValueError:
-                continue
-            if i >= max_rows:
-              break
-            arr[i] = row
-            i += 1
-
-        return i, nm
-
-    # A check to see if the last line of a file is broken for some reason
-    def check_last_line(f,numitems):
-      check_last_line = f.seek(0, 2)
-      current = f.tell()
-      #should be MORE than enough to catch last line (40 characters per item)
-      leng = numitems*40
-      if current < leng:
-        leng=current
-      f.seek(current-leng)
-      read = f.read(leng)
-      if read.count('\n')<1:
-        return False
-      else:
-        return len(read.split("\n")[-1].split())==0 and len(read.split("\n")[-2].split())==numitems
-
-    # The actual code of the function
-    with open(filename,"r",encoding="utf-8",errors='ignore') as f:
-      linenum = fastread(f)
-      numitems = get_num_items(f)
-      if linenum<=0 or numitems==0 or numitems==None:
-        return []
-      if not fix and (checkbroken and not check_last_line(f,numitems)):
-        raise Exception("liquidcosmo :: File broken :: {} (last line is not proper) -- try load(..., fix=True)?\n Using fix=True is typically slower, but can fix broken chain files".format(filename))
-      # The chain files are usually written at a relatively low precision, allowing us to use low precision representations. However, we still give the user the option to use full precision
-      storage_type = (np.float64 if precision_mode == True else np.float32)
-      arr = np.empty((linenum,numitems),dtype=storage_type)
-      if not fix:
-        try:
-          real_len, non_markovian = load_file_fast(f,storage_type, arr, numitems) # MODIFIES arr (!!)
-        except ValueError as ve:
-          raise ValueError("liquidcosmo :: File broken :: {} -- try load(..., fix=True)?\n Using fix=True is typically slower, but can fix broken chain files\n Original error: {}".format(filename, str(ve)))
-      else:
-        real_len, non_markovian = load_file_fixing(f, storage_type, numitems, arr) # MODIFIES arr (!!)
-      if keep_non_markovian:
-        arr = arr[:real_len]
-      else:
-        arr = arr[non_markovian:real_len]
-
-    # Just some verbosity
-    if verbose:
-      print("liquidcosmo :: Success in loading chain {}".format(filename))
-
-    return arr.T
-
 
 
   # -- Resolve the chain names of chains --
@@ -516,7 +351,8 @@ class folder:
     sigint_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
     pool = multiprocessing.Pool(8)
     signal.signal(signal.SIGINT, sigint_handler)
-    loading_function = partial(folder.__ldchain__,precision_mode=self.__precision_mode,keep_non_markovian=keep_non_markovian, fix=fix)
+    from utils.load import __ldchain__
+    loading_function = partial(__ldchain__,precision_mode=self.__precision_mode,keep_non_markovian=keep_non_markovian, fix=fix)
     try:
       filearr = pool.map_async(loading_function, chainnames)
       filearr = filearr.get(timeout) # by default 60 seconds (timeout)
@@ -1694,108 +1530,17 @@ class folder:
     return fc.plot_getdist(**kwargs)
 
   def _add_point(self, spp, add_point, names=None,zorder=None):
-    if spp==None or add_point==None:
-      return
+    from utils.plotting import _add_point
     if names==None:
       names = self.names
-    if isinstance(add_point, dict):
-      add_point = [add_point]
-    from getdist.plots import ParamInfo
-    def __check_arg(arg):
-      exception_text = "Argument 'add_point' needs to be a dictionary (or list of dictionaries), containing a value, or containing lists of [value, color] or [mean, sigma, color] for each parameter name -- you provided '{}'.".format(arg)
-      if not isinstance(arg,list):
-        arg = [arg]
-      if len(arg)<1 or len(arg)>3:
-        raise Exception(exception_text+" Invalid length!")
-      elif len(arg)==1:
-        return True, arg[0], 'grey'
-      elif len(arg)==2:
-        if not isinstance(arg[1],str):
-          raise Exception(exception_text+" Invalid color!")
-        return True, arg[0], arg[1]
-      elif len(arg)==3:
-        if not isinstance(arg[2],str):
-          raise Exception(exception_text+" Invalid color!")
-        return False, arg[0], arg[1], arg[2]
-    flag = False
-    # Iterate over all plotted subplots
-    for i, subplot_arr in enumerate(spp.subplots):
-      for j, subplot in enumerate(subplot_arr):
-        if subplot != None:
-          paramnames_for_subplot = [p.name if isinstance(p, ParamInfo) else p for p in subplot.getdist_params]
-          if len(paramnames_for_subplot)>1: # Non-diagonal
-            xparam, yparam = paramnames_for_subplot
-          else: # Diagonal
-            xparam = paramnames_for_subplot[0]
-            yparam = None
-          for pt in add_point:
-            for name in pt:
-              arg = __check_arg(pt[name])
-              if xparam == name:
-                if arg[0]:
-                  spp.add_x_marker(arg[1],color=arg[2],ax=[i,j],zorder=zorder)
-                else:
-                  if yparam:
-                    spp.add_x_bands(arg[1],arg[2],color=arg[3],ax=[i,j],zorder=zorder)
-                flag = True
-              if yparam == name:
-                if arg[0]:
-                  spp.add_y_marker(arg[1],color=arg[2],ax=[i,j],zorder=zorder)
-                else:
-                  spp.add_y_bands(arg[1],arg[2],color=arg[3],ax=[i,j],zorder=zorder)
-                flag = True
-    if not flag:
-      raise Exception("Could not find any of '{}' parameters in the generated plot provided as the 'spp' argument.".format([pt.keys() for pt in add_point]))
-    return
+    return _add_point(names, spp, add_point, zorder=zorder)
 
   def _add_covmat_around_center(self, spp, add_covmat, center_point, names=None,zorder=None,**kwargs):
-    if spp is None or add_covmat is None or center_point is None:
-      return
     if names is None:
       names = self.names[2:]
+    from utils.plotting import _add_covmat_around_center
+    return _add_covmat_around_center(names, spp, add_covmat, center_point, zorder=zorder, **kwargs)
 
-    if len(add_covmat)!=len(names):
-      raise ValueError("Expected 'add_covmat' of as many entries as names in folder, since no explicit names are provided")
-    if len(center_point)!=len(names):
-      raise ValueError("Expected 'center_point' of as many entries as names in folder, since no explicit names are provided")
-
-    from getdist.plots import ParamInfo
-    flag = False
-    # Iterate over all plotted subplots
-    for i, subplot_arr in enumerate(spp.subplots):
-      for j, subplot in enumerate(subplot_arr):
-        if subplot != None:
-          paramnames_for_subplot = [p.name if isinstance(p, ParamInfo) else p for p in subplot.getdist_params]
-          if len(paramnames_for_subplot)>1: # Non-diagonal
-            xparam, yparam = paramnames_for_subplot
-            if xparam in names and yparam in names:
-              ix, iy = names.index(xparam), names.index(yparam)
-
-              # Create ellipses
-              sigma_x = np.sqrt(add_covmat[ix,ix])
-              sigma_xy = add_covmat[ix,iy]
-              sigma_y = np.sqrt(add_covmat[iy,iy])
-
-              width = 2*np.sqrt(0.5*(sigma_x**2 + sigma_y**2)+np.sqrt((0.5*(sigma_x**2-sigma_y**2))**2+sigma_xy**2))
-              height = 2*np.sqrt(0.5*(sigma_x**2 + sigma_y**2)-np.sqrt((0.5*(sigma_x**2-sigma_y**2))**2+sigma_xy**2))
-              angle = 0.5*np.arctan(2.*sigma_xy/(sigma_x**2-sigma_y**2)) * 180./np.pi
-
-              ls = kwargs.pop("linestyle","--")
-              fill = kwargs.pop("fill",False)
-              ecol = kwargs.pop("edgecolor","black")
-
-              from matplotlib.patches import Ellipse
-              e1 = Ellipse(xy = [center_point[ix],center_point[iy]], width=width*1.52,height=height*1.52, angle=angle,linestyle=ls,fill=fill,edgecolor=ecol)
-              e2 = Ellipse(xy = [center_point[ix],center_point[iy]], width=width*2.48,height=height*2.48, angle=angle,linestyle=ls,fill=fill,edgecolor=ecol)
-
-              subplot.add_patch(e1)
-              subplot.add_patch(e2)
-              flag=True
-    if len(kwargs)>0:
-      raise ValueError("Arguments '{}' could not be read.".format(kwargs.keys()))
-    if not flag:
-      raise KeyError("Could not find any of '{}' parameters in the generated plot provided as the 'spp' argument.".format(add_point.keys()))
-    return
   def to_class_dict(self):
     names = self.names[2:]
     samples = self.samples
@@ -1913,7 +1658,7 @@ class folder:
 
   # All credits go to https://github.com/yabebalFantaye/MCEvidence, though I have re-implemented it in a simplified form
   def _estimate_log_evidence(self, k=2, ndim=None, mask=None, verbose=False):
-
+    from utils.tension import _estimate_log_evidence
     # Step 0: Choosing which dimensions of the samples to use (based on mask, ndim)
     from sklearn.neighbors import NearestNeighbors
     from scipy.special import gamma
@@ -1929,91 +1674,37 @@ class folder:
 
     log_prior = self._estimate_log_prior_volume(ndim=ndim, mask=mask, verbose=verbose)
 
-    weight = self['N']
-    S = len(weight)
-    SumW = np.sum(weight)
+    return _estimate_log_evidence(samps, self['N'], self['lnp'], log_prior, k=k, ndim=ndim, verbose=verbose)
 
-    # Step 1: Whitening
-    # Transform to hypercube for using simple euclidean distances later
-    # This also ensures the k-NN search is parameter-scale independent
-    cov = np.atleast_2d(np.cov(samps))
-    evals, evecs = np.linalg.eigh(cov)
-    if any(evals<0):
-      raise Exception("Issue : covariance of your parameters is not positive definite in evidence computation -- probably you are using very degenerate parameters(?).")
-    #evals = np.maximum(evals, 1e-15)
-    # The Jacobian accounts for the volume change during whitening, needs to be taken into account for final evidence
-    # |J| = sqrt(det(Cov)) = exp(0.5*sum(evals))
-    # Apparently the former is somehow more stable against bad covmats (surprisingly?)
-    jacobian = np.sqrt(np.linalg.det(cov))
-    whitened_samples = (samps.T @ evecs) / np.sqrt(evals)
-
-    # Step 2: k-NN Distance Search
-    # k+1 because the point itself is its own 0th neighbor
-    nbrs = NearestNeighbors(n_neighbors=k+1, metric='euclidean').fit(whitened_samples)
-    distances, _ = nbrs.kneighbors(whitened_samples)
-
-    dk_distances = distances[:, k] # Distance to the k-th neighbor (we don't take multiple k here)
-
-    # Step 3: Calculate Volumes of d-spheres (where d=ndim)
-    # V = [pi**(d/2) * R**d] / Gamma(1 + d/2)
-    unit_sphere_vol = np.pi ** (ndim/2) / gamma(1 + ndim/2)
-    volumes = unit_sphere_vol * np.power(dk_distances, ndim)
-
-    # Step 4: Likelihood Normalization (just for numerical stability of summing exponentials)
-    logL = -self['lnp']
-    logLmax = np.max(logL)
-    fs = logL - logLmax
-
-    # Step 5: Get amax (probability-weighted total volume (main ingredient of evidence))
-    dotp = np.dot(volumes/weight, np.exp(fs))
-    amax = dotp / (S * k + 1.0)
-
-    # Step 6: Final Log-Evidence
-    log_z = np.log(SumW * amax * jacobian) + logLmax - log_prior
-
-    return log_z
-
+  def samples_and_weights(self, parnames):
+    indices = self.names[2:].index(parnames) if isinstance(parnames, str) else [self.names[2:].index(p) for p in parnames]
+    samples = np.column_stack([self.samples[idx].T for idx in indices]) # shape (M, 2)
+    weights = self['N']
+    return samples, weights
+    
   # TODO :: allow sigma=None, cov=None, by just using KDE integration over p(x)>p(mu)
   def tension_shift_gaussian_1D(self, param_name, mu, sigma, N_std=8, N_grid=2000):
-    idx = self.names[2:].index(param_name)
-    X1 = self.samples[idx].T  # MCMC samples for the parameter
-    weights = self['N']       # Weights for each MCMC sample
+    """
+    Computes tension shift in 1D, compared to a Gaussian (mu,sigma)
 
-    # Normalize weights just in case
-    weights = weights / np.sum(weights)
-
-    # 1. Define the difference posterior p(Delta)
-    # Delta = mu - X1_sample, with variance = sigma^2
-    def p_delta(d):
-        component_densities = (1.0 / (np.sqrt(2 * np.pi) * sigma)) * np.exp(-0.5 * ((d - (mu - X1)) / sigma) ** 2)
-        return np.sum(weights * component_densities)
-
-    # 2. Evaluate the density at the "no-shift" condition (Delta = 0)
-    D_0 = p_delta(0.0)
-
-    # 3. Integrate p(Delta) where the density is greater than D_0
-    # To do this numerically in 1D, we find the boundaries where p(Delta) == D_0.
-    # For safe numerical integration, we define a wide grid around the meaningful area.
-    mean_delta = mu - np.average(X1, weights=weights)
-    std_delta = np.sqrt(sigma**2 + np.cov(X1, aweights=weights))
-
-    grid = np.linspace(mean_delta - N_std * std_delta, mean_delta + N_std * std_delta, N_grid)
-    pdf_values = np.array([p_delta(d) for d in grid])
-
-    # Integrate the regions where the PDF is strictly greater than D_0
-    # (i.e., regions more compatible with the data than no-shift)
-    dx = grid[1] - grid[0]
-    P_compatible = np.sum(pdf_values[pdf_values > D_0]) * dx
-
-    # Bound P_compatible due to numerical grid resolution limits [0, 1]
-    P_compatible = min(max(P_compatible, 0.0), 1.0)
-
-    # 4. Convert the inside-volume probability to a standard normal sigma shift
-    # If D_0 is the peak, P_compatible -> 0, tension -> 0.
-    # If D_0 is deep in the tail, P_compatible -> 1, tension -> high.
-    sigma_tension = np.sqrt(2.0) * scipy.special.erfinv(P_compatible)
-
-    return sigma_tension
+    Parameters:
+    -----------
+    X1 : input array, shape (M, 1)
+      Input sample points
+    weights : input_array, shape (M,)
+      Input sample weights
+    mu : array-like, shape (2,)
+        Mean vector [mu_x, mu_y] of the target Gaussian.
+    cov : array-like, shape (2, 2)
+        Covariance matrix of the target Gaussian.
+    N_std : float
+        Number of standard deviations for grid extent.
+    N_grid : int
+        Number of grid points per dimension (total grid points = N_grid**2).
+    """
+    from utils.tension import tension_shift_gaussian_1D
+    X1, weights = self.samples_and_weights(param_name)
+    return tension_shift_gaussian_1D(X1, weights, param_name, mu, sigma, N_std=N_std, N_grid=N_grid)
 
   def tension_shift_gaussian_2D(self, param_names, mu, cov, N_std=5, N_grid=200):
     """
@@ -2032,76 +1723,9 @@ class folder:
     N_grid : int
         Number of grid points per dimension (total grid points = N_grid**2).
     """
-    # 1. Extract 2D MCMC samples: shape (M, 2)
-    indices = [self.names[2:].index(p) for p in param_names]
-    X1 = np.column_stack([self.samples[idx].T for idx in indices]) # shape (M, 2)
-
-    weights = self['N']
-    weights = weights / np.sum(weights)  # Shape (M,)
-
-    mu = np.asarray(mu)
-    cov = np.asarray(cov)
-
-    # 2. Vectorized p(Delta) evaluation using Gaussian mixture density
-    # Delta = mu - X1_sample, components centered at (mu - X1[i]) with covariance 'cov'
-    centers = mu - X1  # Shape (M, 2)
-
-    def p_delta(pts):
-        """
-        pts: shape (K, 2) grid points
-        Returns KDE density at each point, shape (K,)
-        """
-        # Distances from all grid points to all mixture centers: shape (K, M, 2)
-        diff = pts[:, np.newaxis, :] - centers[np.newaxis, :, :]
-
-        # Mahalanobis-like quadratic form: diff @ inv(cov) @ diff^T
-        inv_cov = np.linalg.inv(cov)
-        quad = np.einsum('kmi,ij,kmj->km', diff, inv_cov, diff)
-
-        # Multivariate normal PDF prefactor
-        det_cov = np.linalg.det(cov)
-        norm_const = 1.0 / (2.0 * np.pi * np.sqrt(det_cov))
-
-        # Component densities: shape (K, M)
-        component_densities = norm_const * np.exp(-0.5 * quad)
-
-        # Weighted sum over MCMC samples
-        return np.dot(component_densities, weights)
-
-    # 3. Evaluate density at the "no-shift" condition Delta = (0, 0)
-    D_0 = p_delta(np.array([[0.0, 0.0]]))[0]
-
-    # 4. Construct 2D integration grid
-    # Compute combined covariance matrix (MCMC sample covariance + external cov)
-    mean_X1 = np.average(X1, axis=0, weights=weights)
-    cov_X1 = np.cov(X1, rowvar=False, aweights=weights)
-
-    mean_delta = mu - mean_X1
-    total_cov = cov + cov_X1
-
-    std_x = np.sqrt(total_cov[0, 0])
-    std_y = np.sqrt(total_cov[1, 1])
-
-    x_range = np.linspace(mean_delta[0] - N_std * std_x, mean_delta[0] + N_std * std_x, N_grid)
-    y_range = np.linspace(mean_delta[1] - N_std * std_y, mean_delta[1] + N_std * std_y, N_grid)
-
-    X, Y = np.meshgrid(x_range, y_range)
-    grid_pts = np.column_stack([X.ravel(), Y.ravel()])  # Shape (N_grid^2, 2)
-
-    # 5. Evaluate PDF over grid and integrate regions where p(Delta) > D_0
-    pdf_values = p_delta(grid_pts)
-
-    dx = x_range[1] - x_range[0]
-    dy = y_range[1] - y_range[0]
-    dA = dx * dy
-
-    P_compatible = np.sum(pdf_values[pdf_values > D_0]) * dA
-    P_compatible = min(max(P_compatible, 0.0), 1.0)
-
-    # 6. Convert inside-volume probability to equivalent standard normal sigma shift
-    sigma_tension = np.sqrt(2.0) * scipy.special.erfinv(P_compatible)
-
-    return sigma_tension
+    from utils.tension import tension_shift_gaussian_2D
+    X2, weights = self.samples_and_weights(param_names)
+    return tension_shift_gaussian_2D(X1, weights, param_name, mu, sigma, N_std=N_std, N_grid=N_grid)
 
   def tension(self, other, param_names=None, verbose=False, return_diff_chain=False, metric="parameter_difference"):
     try:
