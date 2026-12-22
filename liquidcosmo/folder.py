@@ -27,6 +27,24 @@ class obj_iterator:
     else:
       raise StopIteration
 
+def _update_lengths(mask, lens):
+  boundaries = np.cumsum(np.concatenate(([0], lens)))
+  if isinstance(mask, np.ndarray) and (mask.dtype=="bool" or mask.dtype=="int" or np.issubdtype(mask.dtype,np.integer)):
+      if mask.dtype == bool:
+          indices = np.flatnonzero(mask)
+      else:
+          indices = np.sort(mask)
+      counts = np.searchsorted(indices, boundaries)
+      return np.diff(counts)
+  elif isinstance(mask, slice):
+      start = mask.start if mask.start is not None else 0
+      stop = mask.stop if mask.stop is not None else boundaries[-1]
+      step = mask.step if mask.step is not None else 1
+      clipped = np.clip(boundaries, start, stop)
+      counts =  np.maximum(0, (clipped - start + step - 1) // step)
+      return np.diff(counts)
+  else:
+      return lens
 
 def tex_convert(constr,withdollar,mean,texname=None,name=None,equalize=2.5):
   from .util import round_reasonable
@@ -639,6 +657,7 @@ class folder:
     elif not isinstance(q,str):
       res = self.copy()
       res._narr = self.chain[q]
+      res.lens = _update_lengths(q, self.lens)
       return res
     else:
       if q not in self.names:
@@ -1016,7 +1035,7 @@ class folder:
         raise ValueError("Could not cut array, since less than 1 element survived")
       return fo
     else:
-      fc = self.deepcopy().to_individual()
+      fc = self.to_individual()
       for i in range(len(fc.folderlist)):
         fc.folderlist[i] = fc.folderlist[i].cut(first=first,last=last,thin=thin)
       return fc.merge()
@@ -1071,6 +1090,8 @@ class folder:
               logfile.write("{}.{} = {}\n".format(par,k,str(lklop) if not isinstance(lklop,str) else "'{}'".format(lklop)))
 
   def set_range(self,parname,lower=None,upper=None,destructive=False):
+    if not parname in self.names:
+      return
     if isinstance(lower,list) or type(lower) is np.ndarray:
       if upper:
         raise ValueError("Cannot have 'upper!=None' but also 'lower' be a list")
@@ -1079,8 +1100,6 @@ class folder:
       else:
         upper = lower[1]
         lower = lower[0]
-    if not parname in self.names:
-      raise ValueError("Cannot set range on parameter '{}', not in this folder '{}'".format(parname, self.tag))
     if lower is not None and destructive:
       self._narr = self.chain[self[parname]>=lower]
     if upper is not None and destructive:
