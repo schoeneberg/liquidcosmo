@@ -1,6 +1,8 @@
 import numpy as np
 import scipy.special
 
+
+# TODO :: allow sigma=None, cov=None, by just using KDE integration over p(x)>p(mu)
 def tension_shift_gaussian_1D(X1, weights, mu, sigma, N_std=8, N_grid=2000):
   """
   Computes tension shift in 1D, compared to a Gaussian (mu,sigma)
@@ -151,6 +153,9 @@ def tension_shift_gaussian_2D(X, weights, mu, cov, N_std=5, N_grid=200):
 
 # All credits go to https://github.com/yabebalFantaye/MCEvidence, though I have re-implemented it in a simplified form
 def _estimate_log_evidence(samps, weight, lnp, log_prior, k=2, ndim=None, mask=None, verbose=False):
+
+  from sklearn.neighbors import NearestNeighbors
+  from scipy.special import gamma
 
   S = len(weight)
   SumW = np.sum(weight)

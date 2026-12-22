@@ -2,7 +2,7 @@ import numpy as np
 from .folder import folder
 from .settings import get_plot_settings
 from itertools import cycle
-from utils.array import RaggedArray
+from .utils.array import RaggedArray
 
 class foldercollection:
 
@@ -360,7 +360,8 @@ class foldercollection:
   def __str__(self):
     return "Folderlist"+str(self.folderlist)
   def _rectify_tag(self, tag):
-    return folder._rectify_control_characters(folder._recursive_rectify(tag))
+    from .utils.text import _rectify_control_characters, _recursive_rectify
+    return _rectify_control_characters(_recursive_rectify(tag))
     #return tag.replace("_","\_")
 
   def log_evidence(self, **kwargs):

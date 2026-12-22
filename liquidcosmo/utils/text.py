@@ -1,4 +1,5 @@
 import numpy as np
+
 _round_exponential_max = 5
 _round_exponential_min = -5
 def round_reasonable(val, errp=None,errm=None , digits=1, equalize=0.0):
@@ -86,3 +87,77 @@ def round_reasonable(val, errp=None,errm=None , digits=1, equalize=0.0):
         else:
           return "{:d}".format(round_val)+" \pm "+"{:d}".format(round_errp)
 
+def tex_convert(constr,withdollar,mean,texname=None,name=None,equalize=2.5):
+  string = ""
+  if constr[1]=="unconstrained":
+    string= (texname+" " if texname is not None else "") +"unconstrained"
+  elif constr[1]==">":
+    string= (texname+" " if texname is not None else "") +"> "+round_reasonable(constr[0][0])
+  elif constr[1]=="<":
+    string= (texname+" " if texname is not None else "") +"< "+round_reasonable(constr[0][1])
+  elif constr[1]=="+-":
+    string= (texname+" = " if texname is not None else "") +round_reasonable(mean,errp=constr[0][1]-mean,errm=mean-constr[0][0],equalize=equalize)
+  if withdollar:
+    string = "$"+string+"$"
+  if name is not None:
+    string = name+":"+string
+  return string
+  
+  
+
+def _recursive_rectify(name):
+  name = name.replace(" ","")
+  idx = name.find("_")
+  if idx>=0:
+    # Catch only trailing '_' character
+    if idx==len(name)-1:
+      return name+"{}"
+    # Catch almost-trailing "_", always a problem
+    if idx==len(name)-2:
+      if name[-1]=='_':
+        return name[:-2]+r"\_\_"
+      elif name[-1]=="{":
+        return name[:-2]+"}"
+      elif name[-1]=="{":
+        return name[:-2]+"{"
+      else:
+        return name
+      return name[:-2]+r"\_"+name[-1]
+    # Catch { after underscore, so latex treats everything inside {...} as its own thing
+    if name[idx+1]=='{':
+      depth = 1
+      idxclose = -1
+      for i in range(len(name)-idx-2):
+        if name[idx+2+i]=='{':
+          depth+=1
+        elif name[idx+2+i]=='}':
+          depth-=1
+        if depth==0:
+          idxclose = i
+          break
+      if idxclose>=0:
+        subthing = _recursive_rectify(name[idx+2:idx+2+idxclose])
+        if idx+2+idxclose==len(name)-1:
+          return name[:idx+2]+subthing+"}"
+        if name[idx+2+idxclose+1]=='_':
+          return name[:idx+2]+subthing+r"}\_"+_recursive_rectify(name[idx+2+idxclose+2:])
+        return name[:idx+2]+subthing+"}"+_recursive_rectify(name[idx+2+idxclose+1:])
+      else:
+        return name[:idx+1]+"{}"+_recursive_rectify(name[idx+2:])
+    # Catch double underscore -> In this case, they all have to be escaped
+    if name[idx+1]=='_':
+      return name[:idx]+r"\_\_"+_recursive_rectify(name[idx+2:])
+    # If none of the above, check if there's another underscore two positions apart
+    if name[idx+2]=='_':
+      return name[:idx+2]+r"\_"+_recursive_rectify(name[idx+3:])
+    return name[:idx+1]+_recursive_rectify(name[idx+1:])
+  else:
+    return name
+
+def _rectify_control_characters(name):
+  replacedict = {"\n":r"\n","\t":r"\t","\a":r"\a","\r":r"\r"}
+  for re, rp in replacedict.items():
+    if re in name:
+      print(r"liquidcosmo :: /!\ warning, found control character '{}' in your variable name, turning into '{}'. Use r'name' strings to silence this warning!".format(rp,"'+'".join(list(rp))))
+      name = name.replace(re,rp)
+  return name

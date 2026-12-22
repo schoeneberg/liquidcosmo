@@ -47,22 +47,6 @@ def _update_lengths(mask, lens):
   else:
       return lens
 
-def tex_convert(constr,withdollar,mean,texname=None,name=None,equalize=2.5):
-  from utils.text import round_reasonable
-  string = ""
-  if constr[1]=="unconstrained":
-    string= (texname+" " if texname is not None else "") +"unconstrained"
-  elif constr[1]==">":
-    string= (texname+" " if texname is not None else "") +"> "+round_reasonable(constr[0][0])
-  elif constr[1]=="<":
-    string= (texname+" " if texname is not None else "") +"< "+round_reasonable(constr[0][1])
-  elif constr[1]=="+-":
-    string= (texname+" = " if texname is not None else "") +round_reasonable(mean,errp=constr[0][1]-mean,errm=mean-constr[0][0],equalize=equalize)
-  if withdollar:
-    string = "$"+string+"$"
-  if name is not None:
-    string = name+":"+string
-  return string
 
 #from collections import OrderedDict
 class folder:
@@ -277,8 +261,10 @@ class folder:
     else:
       folder = os.path.dirname(path)
       if folder=="" or not os.path.isdir(folder):
-        raise Exception("Could not find a chain from (check the folder name): "+path)
+        raise ValueError("Could not find a chain from (check the folder name): "+path)
       allchains, code = obj._get_chainnames(folder,kind="match:"+os.path.basename(path))
+    if not allchains:
+      raise ValueError("Loaded 0 chains from (check the folder name): "+path)
     prefix = obj._resolve_prefix(np.sort(allchains)[0])
     return folder,allchains,prefix,code
 
@@ -320,7 +306,7 @@ class folder:
       delim = ".hdf5"
     else:
       code = _lq_code_type.cobaya
-      #chain_targets = [chain for chain in allfilenames if ".txt" in chain]#
+      chain_targets = [chain for chain in allfilenames if ".txt" in chain]
       chain_targets = [chain for chain in chain_targets if chain[-5].isdigit()]
 
     if kind=="newest" and code== _lq_code_type.montepython:
@@ -351,7 +337,7 @@ class folder:
     sigint_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
     pool = multiprocessing.Pool(8)
     signal.signal(signal.SIGINT, sigint_handler)
-    from utils.load import __ldchain__
+    from .utils.load import __ldchain__
     loading_function = partial(__ldchain__,precision_mode=self.__precision_mode,keep_non_markovian=keep_non_markovian, fix=fix)
     try:
       filearr = pool.map_async(loading_function, chainnames)
@@ -748,143 +734,6 @@ class folder:
   def d(self):
     return len(self.names)-2
 
-  def _read_log(self):
-    if self._code == _lq_code_type.montepython:
-      return self._read_log_montepython()
-    elif self._code == _lq_code_type.cobaya:
-      return self._read_log_cobaya()
-    elif self._code == _lq_code_type.emcee:
-      return self._empty_log()
-    else:
-      raise Exception("Unexpected code type")
-
-  # -- Get all content of a log file capturing important information about the sampling process
-  # -- Currently, only montepython log.param files are supported
-  def _read_log_montepython(self):
-    self._log = {}
-    try:
-      loginfo ={'path':{}}
-      parinfo = {}
-      arginfo = {}
-      lklopts = {}
-      with open(os.path.join(self.path,'log.param')) as logfile:
-        line = logfile.readline()
-        while line:
-          line = line.strip()
-          if("#-----CLASS" in line):
-            before,after = line.split("(")
-            after = after.split(")")[0].strip()
-            loginfo["version"] = before.split("CLASS")[1].strip()
-            one,two=after.split(",")
-            one=one.split(":")
-            two=two.split(":")
-            if "branch" in one[0]:
-              loginfo["branch"]=one[1].strip()
-            if "hash" in two[0]:
-              loginfo["hash"]=two[1].strip()
-          elif line=="" or line[0]=='#':
-            line = logfile.readline()
-            continue
-          elif "data.experiments" in line:
-            loginfo["experiments"]=ast.literal_eval(line.split("=")[1])
-          elif "data.over_sampling" in line:
-            loginfo["oversampling"]=ast.literal_eval(line.split("=")[1])
-          elif "data.parameters" in line:
-            before,after = line.split("=")
-            parname = ast.literal_eval(before.split("[")[1].split("]")[0])
-            parinfo[parname] = {}
-            afterlist = after.split("[")[1].split("]")[0].split(",")
-            if len(afterlist)==6:
-              for i in range(len(afterlist)):
-                afterlist[i] = afterlist[i].strip()
-              parinfo[parname]["initial"]=float(afterlist[0])*float(afterlist[4])
-              parinfo[parname]["bound"]=[ast.literal_eval(afterlist[1]),ast.literal_eval(afterlist[2])]
-              #if parinfo[parname]["bound"][0] is not None:
-              #  parinfo[parname]["bound"][0]*=float(afterlist[4])
-              #if parinfo[parname]["bound"][1] is not None:
-              #  parinfo[parname]["bound"][1]*=float(afterlist[4])
-              parinfo[parname]["initialsigma"]=float(afterlist[3])*float(afterlist[4])
-              parinfo[parname]["type"]=ast.literal_eval(afterlist[5])
-            else:
-              raise Exception("Unknown argument list in log.param line:: "+repr(line))
-            if parname[:3]=="log":
-              parinfo[parname]['log']=10
-            elif parname[:2]=="ln":
-              parinfo[parname]['log']=np.e
-            else:
-              parinfo[parname]['log']=0
-          elif "data.cosmo_arguments" in line and "data.path['cosmo']" in line:
-            pass
-          elif "data.cosmo_arguments" in line and not "update" in line:
-            before,after = line.split("=")
-            parname = ast.literal_eval(before.split("[")[1].split("]")[0])
-            arginfo[parname] = {}
-            arginfo[parname]=ast.literal_eval(after.strip())
-          elif "data.cosmo_arguments.update" in line:
-            loginfo["command"] = ast.literal_eval(line.split("(",1)[1].rsplit(")",1)[0])
-          elif "data.emulator" in line:
-            if not "emulator" in loginfo:
-              loginfo["emulator"] = {}
-            before, after = line.split("=")
-            emuinfo_par = ast.literal_eval(before.split("[")[1].split("]")[0])
-            loginfo["emulator"][emuinfo_par] = after.strip()
-          elif "data.path" in line:
-            before,after = line.split("=")
-            pathname = before.split("[")[1].split("]")[0]
-            loginfo['path'][ast.literal_eval(pathname)] = ast.literal_eval(after.strip())
-          elif "=" in line:
-            before,after = line.split("=")
-            lkl,optname = before.strip().split(".")
-            try:
-              lklopts[lkl]
-            except:
-              lklopts[lkl] = {}
-            if after.strip()=="Ellipsis":
-              after = "..."
-            lklopts[lkl][optname] = ast.literal_eval(after.strip())
-          else:
-            raise Exception("Unrecognized line in log.param :\n",repr(line))
-          line = logfile.readline()
-      if self.verbose>2:
-        print("liquidcosmo :: loginfo = ",loginfo)
-        print("liquidcosmo :: parinfo = ",parinfo)
-        print("liquidcosmo :: arginfo = ",arginfo)
-        print("liquidcosmo :: lklopts = ",lklopts)
-      self._log = {'loginfo':loginfo,'parinfo':parinfo,'arginfo':arginfo,'lklopts':lklopts}
-    except Exception as e:
-      print("liquidcosmo :: ERROR reading logfile : ",e)
-      self._log = {}
-    return self._log
-
-  def _read_log_cobaya(self):
-    self._log = {}
-    loginfo ={'path':{}}
-    parinfo = {}
-    arginfo = {}
-    lklopts = {}
-    with open(self._chainprefix+'.updated.yaml') as logfile:
-      try:
-        import yaml
-      except ImportError as ie:
-        raise Exception("Currently cannot run cobaya analysis without pyyaml, sorry about that! Please run 'pip install pyyaml'") from ie
-      logdict = yaml.load(logfile, Loader=yaml.UnsafeLoader)
-      lklopts = logdict.pop('likelihood')
-      parinfo = logdict.pop('params')
-      for pname in parinfo:
-        par = parinfo[pname]
-        par['bound'] = [None,None]
-        if 'prior' in par and 'dist' in par['prior'] and par['prior']['dist'] == 'uniform':
-          par['min'] = par['prior'].pop('loc',par['prior'].pop('min',0))
-          par['max'] = par['min']+par['prior'].pop('scale',par['prior'].pop('max',1))
-        if 'min' in par:
-          par['bound'][0]  = par['min']
-        if 'max' in par:
-          par['bound'][1]  = par['max']
-      arginfo = logdict.pop('theory')
-      loginfo = logdict
-      self._log = {'loginfo':loginfo,'parinfo':parinfo,'arginfo':arginfo,'lklopts':lklopts}
-    return self._log
-
   def _empty_log(self):
     if self._log == {} or self._log==None:
       parinfo = {}
@@ -892,6 +741,16 @@ class folder:
         parinfo[pname] = {'bound':[None,None]}
       self._log = {'parinfo':parinfo, 'loginfo':{}, 'arginfo':{},'lklopts':{}}
     return self._log
+  def _read_log(self):
+    from .utils.load import _read_log_montepython, _read_log_cobaya
+    if self._code == _lq_code_type.montepython:
+      return _read_log_montepython(self.path, self.verbose)
+    elif self._code == _lq_code_type.cobaya:
+      return _read_log_cobaya(self._chainprefix)
+    elif self._code == _lq_code_type.emcee:
+      return self._empty_log()
+    else:
+      raise Exception("Unexpected code type")
 
   def __get_individual_counts(self):
     if self.N == np.sum(self.lens):
@@ -951,46 +810,8 @@ class folder:
     if os.path.exists(fname):
       raise Exception("File path already exists : ",fname)
     else:
-      # How many points to put into the individual chains?
-      counts = self.__get_individual_counts()
-      os.mkdir(fname)
-      index = 0
-      for i, c in enumerate(counts):
-        with open(os.path.join(fname,str(date.today())+"_"+str(c)+"__"+str(i+1)+".txt"),"w") as ofile:
-          arr = self.chain[index:index+c+1]._d
-          index+=c
-          ofile.write("# "+"\t".join(arr.keys())+"\n")
-          for j in range(len(arr['N'])):
-            ofile.write("%.4g"%arr['N'][j])
-            ofile.write(" %.6g\t"%arr['lnp'][j])
-            for k in list(arr.keys())[2:]:
-              ofile.write("%.6e\t"%arr[k][j])
-            ofile.write("\n")
-      with open(os.path.join(fname,str(date.today())+"_"+str(counts[0])+"_.paramnames"),"w") as ofile:
-        for k in self.names[2:]:
-          ofile.write("{} {}\n".format(k,self._texnames[k]))
-      if self.logfile != {}:
-        loginfo,parinfo,arginfo,lklopts = self.logfile['loginfo'],self.logfile['parinfo'],self.logfile['arginfo'],self.logfile['lklopts']
-        with open(os.path.join(fname,'log.param'),"w") as logfile:
-          logfile.write("#-----CLASS {} (branch: {}, hash: {})-----\n\n".format(loginfo['version'],loginfo['branch'],loginfo['hash']))
-          logfile.write("data.experiments=[{}]\n\n".format(",".join("'"+str(x)+"'" for x in loginfo['experiments'])))
-          logfile.write("data.over_sampling=[{}]\n\n".format(",".join(str(x) for x in loginfo['oversampling'])))
-          for par in parinfo.keys():
-            logfile.write("data.parameters['{}'] = [{}, {}, {}, {}, {}, '{}']\n".format(par,parinfo[par]['initial'],parinfo[par]['bound'][0],parinfo[par]['bound'][1],parinfo[par]['initialsigma'],1,parinfo[par]['type']))
-          logfile.write("\n")
-          for par in arginfo.keys():
-            logfile.write("data.cosmo_arguments['{}'] = '{}'\n".format(par,arginfo[par]))
-          logfile.write("\n")
-          if 'command' in loginfo.keys():
-            logfile.write("data.cosmo_arguments.update({})\n".format(str(loginfo['command'])))
-          logfile.write("\n")
-          for par in loginfo['path'].keys():
-            logfile.write("data.path['{}'] = '{}'\n".format(par,loginfo['path'][par]))
-          logfile.write("\n")
-          for par in lklopts.keys():
-            for k in lklopts[par]:
-              lklop = lklopts[par][k]
-              logfile.write("{}.{} = {}\n".format(par,k,str(lklop) if not isinstance(lklop,str) else "'{}'".format(lklop)))
+      from .utils.load import _write_MP_logfile
+      _write_MP_logfile(self.chain, self.names, self._texnames, self.logfile, self.counts, fname)
 
   def set_range(self,parname,lower=None,upper=None,destructive=False):
     if not parname in self.names:
@@ -1154,115 +975,16 @@ class folder:
     weights = self['N'] if weighted else np.ones_like(self['N'])
     return np.sqrt(np.average(np.array(self[parname]-mean)**2,weights=weights))
 
-  def _upper_limit(self,parname, alpha):
-    # By default, this computes a given quantile
-    mask = self.range_mask(parname)
-    Nmask = np.count_nonzero(mask)
-    if parname in self._confinfo and Nmask == self._confinfo[parname]['Nmask']:
-      samples = self[parname][mask]
-      idxs = self._confinfo[parname]['idxs']
-      wfracs = self._confinfo[parname]['wfracs']
-    else:
-      samples = self[parname][mask]
-      idxs = np.argsort(samples)
-      sorted_weights = self['N'][mask][idxs]
-      wfracs = np.cumsum(sorted_weights/np.sum(sorted_weights))
-      self._confinfo[parname] = {'wfracs': wfracs, 'idxs':idxs, 'Nmask':Nmask}
-    idx = np.searchsorted(wfracs, alpha)
-    return samples[idxs[idx]]
-
-  def _HDI_credible(self, pdf_func, samples, weights, p = 0.95, lower = None, upper = None, grid_size=500):
-
-    # 1. Define the grid using weighted quantiles and a multiple of the IQR
-    def weighted_quantile(v, w, q):
-        s = np.argsort(v)
-        return np.interp(q, np.cumsum(w[s])/np.sum(w), v[s])
-
-    # We use the 4*IQR logic to bound our grid
-    q1, q3 = weighted_quantile(samples, weights, 0.25), weighted_quantile(samples, weights, 0.75)
-    iqr = q3 - q1
-
-    # Define a generous but bounded range
-    # Ensure we don't go outside the actual sample min/max significantly
-    lower_min = max(np.min(samples), lower) if lower is not None else np.min(samples)
-    upper_max = min(np.max(samples), upper) if upper is not None else np.max(samples)
-    g_min = max(lower_min, q1 - 4 * iqr)
-    g_max = min(upper_max, q3 + 4 * iqr)
-
-    x = np.linspace(g_min, g_max, grid_size)
-    y = pdf_func(x)
-    dx = x[1] - x[0]
-
-    # 2. Sort densities to find the threshold
-    idx_sort = np.argsort(y)[::-1]
-    y_sorted = y[idx_sort]
-
-    # 3. Cumulative Integration
-    # We calculate the mass contributed by each grid cell, starting from the peaks
-    cum_mass = np.cumsum(y_sorted) * dx
-
-    # 4. Find the threshold y*
-    try:
-        # Find where we first cross the target mass
-        threshold_idx = np.where(cum_mass >= p)[0][0]
-        y_star = y_sorted[threshold_idx]
-    except IndexError:
-        raise ValueError("Could not compute HDI on this posterior. Please check manually!")
-
-    # 5. Extract contiguous intervals where p(x) >= y*
-    indices = np.where(y >= y_star)[0]
-    intervals = []
-    if len(indices) > 0:
-        gaps = np.where(np.diff(indices) > 1)[0]
-        starts = np.insert(indices[gaps + 1], 0, indices[0])
-        ends = np.append(indices[gaps], indices[-1])
-
-        for s, e in zip(starts, ends):
-            intervals.append((x[s], x[e]))
-
-    return intervals
 
   def _credible(self,parname,p=None,sigma=None,twoside=False,upper=True, logic="ETI", getdist=None):
-    # By default, this computes the ETI (equal-tailed-interval)
-    if sigma is not None:
-      from scipy.special import erf
-      if p is not None:
-        raise ValueError("Cannot pass both a probability 'p' and a sigma deviation 'sigma'.")
-      return self._credible(parname,p=erf(sigma/np.sqrt(2)),twoside=twoside,upper=upper, logic=logic, getdist=getdist)
-    elif p is None:
-      raise ValueError("You have to pass either a probability 'p' or a sigma deviation 'sigma'.")
-    if p<0 or p>1:
-      raise ValueError("Cannot pass {} (p={})".format(("p<0" if p<0 else "p>1"),p))
-    if logic.upper() not in ["ETI","HPI","HDI"]:
-      raise ValueError("For this function, logic='ETI' or logic='HPI', no other allowed. You passed {}".format(logic.upper()))
-    if logic.upper() == 'HPI' or logic.upper()=='HDI':
-      if getdist is not None:
-        gd_par = getdist.paramNames.parWithName(parname)
-        pdf_func = getdist.get1DDensity(gd_par.name)
-      else:
-        from scipy.stats import gaussian_kde
-        pdf_func = gaussian_kde(self[parname], weights=self['N'])
-      lower, upper = self.get_range(parname)
-      hdi_cred_intervals = self._HDI_credible(pdf_func, self[parname], self['N'], p, lower, upper)
-      if len(hdi_cred_intervals)>1:
-        raise ValueError("Multimodal posterior for parameter '{}', HDI credible interval failed :: These are the determined (non-joint) intervals: {}".format(parname, hdi_cred_intervals))
-      if not twoside and upper:
-        return hdi_cred_intervals[0][0]
-      elif not twoside and not upper:
-        return hdi_cred_intervals[0][1]
-      else:
-        return hdi_cred_intervals[0]
-    if twoside:
-      return [self._upper_limit(parname,alpha=(1.-p)/2.),self._upper_limit(parname,alpha=1.-(1.-p)/2.)]
-    elif not upper:
-      alph = 1-p
-    else:
-      alph = p
-    return self._upper_limit(parname,alpha=alph)
+    from .utils.constraint import _credible
+    return _credible(self, parname, p=p, sigma=sigma, twoside=twoside, upper=upper, logic=logic, getdist=getdist)
+
   def credible(self,parnames=None,p=None,sigma=None,twoside=False,upper=True, logic='ETI'):
     if isinstance(parnames,str):
       return self._credible(parnames,p=p,sigma=sigma,twoside=twoside,upper=upper,logic=logic)
     return {pname:self._credible(pname,p=p,sigma=sigma,twoside=twoside,upper=upper,logic=logic) for pname in (parnames if parnames else self.names[2:])}
+
   def median(self,parname):
     return self.credible(parname,p=0.5)
 
@@ -1361,67 +1083,9 @@ class folder:
         ranges={par:bounds[par] for par in names})
     return mcsamples
 
-  @staticmethod
-  def _recursive_rectify(name):
-    name = name.replace(" ","")
-    idx = name.find("_")
-    if idx>=0:
-      # Catch only trailing '_' character
-      if idx==len(name)-1:
-        return name+"{}"
-      # Catch almost-trailing "_", always a problem
-      if idx==len(name)-2:
-        if name[-1]=='_':
-          return name[:-2]+r"\_\_"
-        elif name[-1]=="{":
-          return name[:-2]+"}"
-        elif name[-1]=="{":
-          return name[:-2]+"{"
-        else:
-          return name
-        return name[:-2]+r"\_"+name[-1]
-      # Catch { after underscore, so latex treats everything inside {...} as its own thing
-      if name[idx+1]=='{':
-        depth = 1
-        idxclose = -1
-        for i in range(len(name)-idx-2):
-          if name[idx+2+i]=='{':
-            depth+=1
-          elif name[idx+2+i]=='}':
-            depth-=1
-          if depth==0:
-            idxclose = i
-            break
-        if idxclose>=0:
-          subthing = folder._recursive_rectify(name[idx+2:idx+2+idxclose])
-          if idx+2+idxclose==len(name)-1:
-            return name[:idx+2]+subthing+"}"
-          if name[idx+2+idxclose+1]=='_':
-            return name[:idx+2]+subthing+r"}\_"+folder._recursive_rectify(name[idx+2+idxclose+2:])
-          return name[:idx+2]+subthing+"}"+folder._recursive_rectify(name[idx+2+idxclose+1:])
-        else:
-          return name[:idx+1]+"{}"+folder._recursive_rectify(name[idx+2:])
-      # Catch double underscore -> In this case, they all have to be escaped
-      if name[idx+1]=='_':
-        return name[:idx]+r"\_\_"+folder._recursive_rectify(name[idx+2:])
-      # If none of the above, check if there's another underscore two positions apart
-      if name[idx+2]=='_':
-        return name[:idx+2]+r"\_"+folder._recursive_rectify(name[idx+3:])
-      return name[:idx+1]+folder._recursive_rectify(name[idx+1:])
-    else:
-      return name
-
-  @staticmethod
-  def _rectify_control_characters(name):
-    replacedict = {"\n":r"\n","\t":r"\t","\a":r"\a","\r":r"\r"}
-    for re, rp in replacedict.items():
-      if re in name:
-        print(r"liquidcosmo :: /!\ warning, found control character '{}' in your variable name, turning into '{}'. Use r'name' strings to silence this warning!".format(rp,"'+'".join(list(rp))))
-        name = name.replace(re,rp)
-    return name
-
   def _rectify_texnames(self):
-    return [self._rectify_control_characters(self._recursive_rectify(self._texnames[par])) for par in self.names[2:]]
+    from .utils.text import _recursive_rectify, _rectify_control_characters
+    return [_rectify_control_characters(_recursive_rectify(self._texnames[par])) for par in self.names[2:]]
 
   def constraint(self,parnames=None, use_getdist=False, Nbins_max = 50, show_unconstrained_at_2sigma=True, logic="ETI"):
     if parnames is None:
@@ -1434,6 +1098,7 @@ class folder:
         gd = self.to_getdist()
       except ImportError as ie:
         print("liquidcosmo :: Import Error when trying to turn into getdist (see below). Falling back on alternative method!\n{}".format(ie))
+        use_getdist = False
     constraints = {}
     for parname in parnames:
       # First, check the predefined range of the parameter
@@ -1512,6 +1177,7 @@ class folder:
   def texconstraints(self,**kwargs):
     return self.texconstraint(**kwargs)
   def texconstraint(self,parnames=None,withdollar=True,withname=True, **kwargs):
+    from .utils.text import tex_convert
     if parnames is None:
       parnames = self.names[2:]
     if isinstance(parnames,str):
@@ -1530,7 +1196,7 @@ class folder:
     return fc.plot_getdist(**kwargs)
 
   def _add_point(self, spp, add_point, names=None,zorder=None):
-    from utils.plotting import _add_point
+    from .utils.plotting import _add_point
     if names==None:
       names = self.names
     return _add_point(names, spp, add_point, zorder=zorder)
@@ -1538,7 +1204,7 @@ class folder:
   def _add_covmat_around_center(self, spp, add_covmat, center_point, names=None,zorder=None,**kwargs):
     if names is None:
       names = self.names[2:]
-    from utils.plotting import _add_covmat_around_center
+    from .utils.plotting import _add_covmat_around_center
     return _add_covmat_around_center(names, spp, add_covmat, center_point, zorder=zorder, **kwargs)
 
   def to_class_dict(self):
@@ -1658,10 +1324,8 @@ class folder:
 
   # All credits go to https://github.com/yabebalFantaye/MCEvidence, though I have re-implemented it in a simplified form
   def _estimate_log_evidence(self, k=2, ndim=None, mask=None, verbose=False):
-    from utils.tension import _estimate_log_evidence
+    from .utils.tension import _estimate_log_evidence
     # Step 0: Choosing which dimensions of the samples to use (based on mask, ndim)
-    from sklearn.neighbors import NearestNeighbors
-    from scipy.special import gamma
     if mask is not None:
       samps = self.samples[mask]
       if ndim is not None:
@@ -1682,50 +1346,15 @@ class folder:
     weights = self['N']
     return samples, weights
     
-  # TODO :: allow sigma=None, cov=None, by just using KDE integration over p(x)>p(mu)
   def tension_shift_gaussian_1D(self, param_name, mu, sigma, N_std=8, N_grid=2000):
-    """
-    Computes tension shift in 1D, compared to a Gaussian (mu,sigma)
-
-    Parameters:
-    -----------
-    X1 : input array, shape (M, 1)
-      Input sample points
-    weights : input_array, shape (M,)
-      Input sample weights
-    mu : array-like, shape (2,)
-        Mean vector [mu_x, mu_y] of the target Gaussian.
-    cov : array-like, shape (2, 2)
-        Covariance matrix of the target Gaussian.
-    N_std : float
-        Number of standard deviations for grid extent.
-    N_grid : int
-        Number of grid points per dimension (total grid points = N_grid**2).
-    """
-    from utils.tension import tension_shift_gaussian_1D
+    from .utils.tension import tension_shift_gaussian_1D
     X1, weights = self.samples_and_weights(param_name)
     return tension_shift_gaussian_1D(X1, weights, param_name, mu, sigma, N_std=N_std, N_grid=N_grid)
 
   def tension_shift_gaussian_2D(self, param_names, mu, cov, N_std=5, N_grid=200):
-    """
-    Computes tension shift in 2D.
-
-    Parameters:
-    -----------
-    param_names : list of str
-        List of 2 parameter names.
-    mu : array-like, shape (2,)
-        Mean vector [mu_x, mu_y] of the target Gaussian.
-    cov : array-like, shape (2, 2)
-        Covariance matrix of the target Gaussian.
-    N_std : float
-        Number of standard deviations for grid extent.
-    N_grid : int
-        Number of grid points per dimension (total grid points = N_grid**2).
-    """
-    from utils.tension import tension_shift_gaussian_2D
+    from .utils.tension import tension_shift_gaussian_2D
     X2, weights = self.samples_and_weights(param_names)
-    return tension_shift_gaussian_2D(X1, weights, param_name, mu, sigma, N_std=N_std, N_grid=N_grid)
+    return tension_shift_gaussian_2D(X2, weights, param_name, mu, sigma, N_std=N_std, N_grid=N_grid)
 
   def tension(self, other, param_names=None, verbose=False, return_diff_chain=False, metric="parameter_difference"):
     try:
