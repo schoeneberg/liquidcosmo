@@ -1811,6 +1811,8 @@ class folder:
       newnames= []
       newsamples = []
       for par in parinfo:
+        if(parinfo[par]['type']=='nuisance' or parinfo[par]['type']=='derived'):
+          continue
         if(parinfo[par]['type']=='cosmo' and parinfo[par]['initialsigma']!=0):
           try:
             ipar = np.nonzero([name==par for name in names])[0][0]
