@@ -2,6 +2,7 @@ import matplotlib as mpl
 
 default_colors = None
 plot_settings = None
+colors = None
 
 def get_colors():
   colors = {}
@@ -42,10 +43,9 @@ def get_colors():
 
   return colors
 
-# Make available to import (!)
-colors = get_colors()
-
-def matplotlib_defaults(selection='v1', backend=None, update_tex=True, update_size = [10,12,14]):
+def matplotlib_defaults(selection='v1', backend=None, update_tex=True, 
+  update_size = [15,13,16]#[10,12,14]
+  ):
   global default_colors
 
   # If required, set backend
@@ -105,7 +105,9 @@ def matplotlib_defaults(selection='v1', backend=None, update_tex=True, update_si
 
 def initialize_plots(legend_frame = True, legend_fontsize = 15, axes_fontsize = 15, axes_labelsize = 20, **kwargs):
   global plot_settings
+  global colors
   my_colors = matplotlib_defaults(**kwargs)
+  colors = my_colors
   import getdist.plots
   gdplotsettings = getdist.plots.GetDistPlotSettings()
   gdplotsettings.solid_colors = my_colors
@@ -119,7 +121,7 @@ def initialize_plots(legend_frame = True, legend_fontsize = 15, axes_fontsize = 
   plot_settings = gdplotsettings
 
   if not legend_frame:
-    g.settings.figure_legend_frame = False
+    gdplotsettings.figure_legend_frame = False
 
   return gdplotsettings
 
