@@ -276,39 +276,97 @@ class folder:
           return len(line.split())
 
     # Putting the actual contents of the file into an array called 'arr' (HAS TO EXIST!!)
-    def load_file(f,storage_type):
-      f.seek(0)
-      i = 0
-      nm = 0
-      for line in f:
-        if line.startswith('#'):
-          if 'update proposal' in line:
-            nm = i
-          continue
-        arr[i] = [storage_type(f) for f in line.split()]
-        i+=1
-      return i, nm
+    def load_file(f, storage_type, arr, ncols):
+        f.seek(0)
+        dtype = np.dtype(storage_type)
+        i = 0
+        nm = 0
+        max_rows = len(arr)
+        buf = []
+        append = buf.append
+        fromstring = np.fromstring
+
+        def flush():
+            nonlocal i
+            if not buf or i >= max_rows:
+                buf.clear()
+                return
+            text = "".join(buf)
+            buf.clear()
+            vals = fromstring(text, sep=" ", dtype=dtype)
+            nrows = min(vals.size // ncols, max_rows - i)
+            if nrows > 0:
+                end = i + nrows
+                arr[i:end] = vals[: nrows * ncols].reshape(nrows, ncols)
+                i = end
+
+        for line in f:
+            if line[0:1] == "#":
+                flush()
+                if "update proposal" in line:
+                    nm = i
+                continue
+            if i + len(buf) < max_rows:
+                append(line)
+                if len(buf) >= 8192:
+                    flush()
+
+        flush()
+        return i, nm
+    def load_file_nonumpy(f, storage_type, arr, ncols=None):
+        f.seek(0)
+        i = 0
+        nm = 0
+        max_rows = len(arr)
+        startswith = str.startswith
+        split = str.split
+        cast = storage_type
+
+        for line in f:
+            if startswith(line, "#"):
+                if "update proposal" in line:
+                    nm = i
+                continue
+            if i >= max_rows:
+                break
+            arr[i] = [cast(x) for x in split(line)]
+            i += 1
+
+        return i, nm
 
     # Putting the actual contents of the file into an array called 'arr' (HAS TO EXIST!!)
-    def load_file_fixing(f,storage_type, numitems):
-      f.seek(0)
-      i = 0
-      nm = 0
-      for line in f:
-        if line.startswith('#'):
-          if 'update proposal' in line:
-            nm = i
-          continue
-        items = line.split()
-        if len(items)==numitems:
-          try:
-            arr[i] = [storage_type(f) for f in items]
-            i+=1
-          except ValueError as ve:
-            pass # IGNORE the error (broken file), therefore ignore the line (since the chain is Markovian, this should be fine)
-        elif verbose:
-          print("liquidcosmo :: Ignoring broken line in file : {}".format(line))
-      return i, nm
+    def load_file_fixing(f, storage_type, numitems, arr, verbose=False):
+        f.seek(0)
+        i = 0
+        nm = 0
+        max_rows = len(arr)
+        startswith = str.startswith
+        split = str.split
+        cast = storage_type
+        n_cols = numitems
+
+        for line in f:
+            if startswith(line, "#"):
+                if "update proposal" in line:
+                    nm = i
+                continue
+
+            items = split(line)
+            if len(items) != n_cols:
+                if verbose:
+                    print(f"liquidcosmo :: Ignoring broken line in file : {line}")
+                continue
+
+            try:
+                row = [cast(x) for x in items]
+            except ValueError:
+                continue
+            if i >= max_rows:
+              break
+            arr[i] = row
+            i += 1
+
+        return i, nm
 
     # A check to see if the last line of a file is broken for some reason
     def check_last_line(f,numitems):
@@ -338,11 +396,11 @@ class folder:
       arr = np.empty((linenum,numitems),dtype=storage_type)
       if not fix:
         try:
-          real_len, non_markovian = load_file(f,storage_type) # MODIFIES arr (!!)
+          real_len, non_markovian = load_file_fast(f,storage_type, arr, numitems) # MODIFIES arr (!!)
         except ValueError as ve:
           raise ValueError("liquidcosmo :: File broken :: {} -- try load(..., fix=True)?\n Using fix=True is typically slower, but can fix broken chain files\n Original error: {}".format(filename, str(ve)))
       else:
-        real_len, non_markovian = load_file_fixing(f, storage_type, numitems) # MODIFIES arr (!!)
+        real_len, non_markovian = load_file_fixing(f, storage_type, numitems, arr) # MODIFIES arr (!!)
       if keep_non_markovian:
         arr = arr[:real_len]
       else:
@@ -374,6 +432,10 @@ class folder:
       allchains, code = obj._get_chainnames(folder,kind=kind)
     elif os.path.exists(os.path.join("chains",path+"__1.txt")):
       folder = os.path.dirname(os.path.join("chains",path+"__1.txt"))
+      allchains, code = obj._get_chainnames(folder,kind=kind)
+      allchains = [ch for ch in allchains if path in ch]
+    elif os.path.exists(path+".1.txt"):
+      folder = os.path.dirname(path+".1.txt")
       allchains, code = obj._get_chainnames(folder,kind=kind)
       allchains = [ch for ch in allchains if path in ch]
     else:
@@ -412,6 +474,10 @@ class folder:
       code = _lq_code_type.montepython
       chain_targets = [chain for chain in allfilenames if np.any(["_{}.txt".format(i) in chain for i in range(100)])]
       delim = "_"
+    elif np.any([".1.txt" in chain for chain in allfilenames]):
+      code = _lq_code_type.cobaya
+      chain_targets = [chain for chain in allfilenames if ".txt" in chain]
+      chain_targets = [chain for chain in chain_targets if chain[-5].isdigit()]
     elif np.any([".hdf5" in chain for chain in allfilenames]):
       code = _lq_code_type.emcee
       chain_targets = [chain for chain in allfilenames if ".hdf5" in chain]
@@ -964,7 +1030,7 @@ class folder:
         import yaml
       except ImportError as ie:
         raise Exception("Currently cannot run cobaya analysis without pyyaml, sorry about that! Please run 'pip install pyyaml'") from ie
-      logdict = yaml.safe_load(logfile)
+      logdict = yaml.load(logfile, Loader=yaml.UnsafeLoader)
       lklopts = logdict.pop('likelihood')
       parinfo = logdict.pop('params')
       for pname in parinfo:
